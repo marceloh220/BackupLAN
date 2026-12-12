@@ -668,6 +668,9 @@ def collect_internet_status(log_path=SPEEDTEST_LOG_PATH):
         log_stat = Path(log_path).stat()
         signature = (str(log_path), log_stat.st_mtime_ns, log_stat.st_size)
         log_error = None
+    except FileNotFoundError:
+        signature = None
+        log_error = None
     except OSError as error:
         signature = None
         log_error = str(error)
