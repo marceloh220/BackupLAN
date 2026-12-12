@@ -311,7 +311,7 @@ Variáveis utilizadas pela unidade:
 |---|---|---|
 | `MARCELINOSRV_SCRIPT` | Caminho do agente Python. | `/opt/marcelinoServer/marcelinoServer.py` |
 | `MARCELINOSRV_STATUS` | Caminho completo do JSON publicado no share Monitor. | `WEB_STATUS`, padrão `/srv/app/monitor/.marcelinoSrv.json`. |
-| `MARCELINOSRV_INTERVAL` | Intervalo entre coletas, em segundos. | `5` |
+| `MARCELINOSRV_INTERVAL` | Intervalo entre coletas, em segundos. | `5` (fallback da unidade se ausente) |
 | `MARCELINOSRV_FILE_MODE` | Permissões Unix do JSON, em octal. | `0644` |
 
 O pacote `smartmontools` fornece `smartctl` para métricas SMART, `pciutils` fornece `lspci` para identificar GPUs e `fontconfig` fornece `fc-match` para detectar a fonte padrão. O agente continua funcionando sem esses comandos, mas as informações correspondentes ficam indisponíveis. `python3-psutil` é necessário para coletar as métricas do sistema.
@@ -328,7 +328,7 @@ sudo systemctl stop marcelinoServer.service
 sudo journalctl -u marcelinoServer.service -f
 ```
 
-O serviço é executado como `root`, aguarda a rede e `smbd` e publica o arquivo atomicamente. Com `Restart=on-failure` e `RestartSec=5`, o systemd tenta reiniciar o agente cinco segundos após uma falha. O acesso ao arquivo também depende das permissões do diretório/share Samba.
+O serviço é executado como `root`, aguarda a rede e `smbd` e publica o arquivo atomicamente. A unidade usa intervalo de 5 segundos se `MARCELINOSRV_INTERVAL` estiver ausente no arquivo de ambiente. Falhas ao publicar são exibidas imediatamente no journal, embora o agente continue tentando na próxima coleta. Com `Restart=on-failure` e `RestartSec=5`, o systemd tenta reiniciar o agente cinco segundos após uma falha. O acesso ao arquivo também depende das permissões do diretório/share Samba.
 
 ## Dashboard web
 

@@ -1080,19 +1080,20 @@ def main():
 
     print(
         f"Publicando métricas em {output_path.resolve()} "
-        f"a cada {args.interval:g}s. Ctrl+C para sair."
+        f"a cada {args.interval:g}s. Ctrl+C para sair.",
+        flush=True,
     )
     try:
         while True:
             started = time.monotonic()
             try:
                 publish_status(output_path, args.smb_config, args.file_mode)
-                print(f"Atualizado: {datetime.now().strftime('%H:%M:%S')}")
+                print(f"Atualizado: {datetime.now().strftime('%H:%M:%S')}", flush=True)
             except Exception as error:
-                print(f"Falha ao publicar métricas: {error}")
+                print(f"Falha ao publicar métricas: {error}", flush=True)
             time.sleep(max(0, args.interval - (time.monotonic() - started)))
     except KeyboardInterrupt:
-        print("Agente encerrado.")
+        print("Agente encerrado.", flush=True)
 
 
 if __name__ == "__main__":

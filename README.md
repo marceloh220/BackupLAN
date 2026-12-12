@@ -310,7 +310,7 @@ Variables used by the unit:
 |---|---|---|
 | `MARCELINOSRV_SCRIPT` | Path to the Python agent. | `/opt/marcelinoServer/marcelinoServer.py` |
 | `MARCELINOSRV_STATUS` | Full path to the JSON published in the Monitor share. | `WEB_STATUS`, default `/srv/app/monitor/.marcelinoSrv.json`. |
-| `MARCELINOSRV_INTERVAL` | Interval between collections, in seconds. | `5` |
+| `MARCELINOSRV_INTERVAL` | Interval between collections, in seconds. | `5` (unit fallback when unset) |
 | `MARCELINOSRV_FILE_MODE` | Unix permissions for the JSON file, in octal. | `0644` |
 
 The `smartmontools` package provides `smartctl` for SMART metrics, `pciutils` provides `lspci` to identify GPUs, and `fontconfig` provides `fc-match` to detect the default font. The agent continues to work without these commands, but the corresponding information is unavailable. `python3-psutil` is required to collect system metrics.
@@ -327,7 +327,7 @@ sudo systemctl stop marcelinoServer.service
 sudo journalctl -u marcelinoServer.service -f
 ```
 
-The service runs as `root`, waits for the network and `smbd`, and publishes the file atomically. With `Restart=on-failure` and `RestartSec=5`, systemd attempts to restart the agent five seconds after a failure. Access to the file also depends on the directory/Samba share permissions.
+The service runs as `root`, waits for the network and `smbd`, and publishes the file atomically. The unit uses a 5-second interval if `MARCELINOSRV_INTERVAL` is absent from the environment file. Publication failures are written to the journal immediately, while the agent continues retrying on the next collection. With `Restart=on-failure` and `RestartSec=5`, systemd attempts to restart the agent five seconds after a failure. Access to the file also depends on the directory/Samba share permissions.
 
 ## Web dashboard
 

@@ -7,6 +7,7 @@ After=network-online.target smbd.service
 Type=simple
 User=root
 EnvironmentFile=/etc/default/marcelinoServer
+Environment=MARCELINOSRV_INTERVAL=5
 ExecStart=/usr/bin/python3 ${MARCELINOSRV_SCRIPT} --output ${MARCELINOSRV_STATUS} --interval ${MARCELINOSRV_INTERVAL} --file-mode ${MARCELINOSRV_FILE_MODE}
 Restart=on-failure
 RestartSec=5
