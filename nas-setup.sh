@@ -942,29 +942,66 @@ EOF
 }
 
 setup_mqtt() {
-  local config_tmp
+  local config_tmp escaped_password mqtt_hostname password_tmp
+  [[ -n "$USER_NAME" ]] || die "USER_NAME vazio."
+  [[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "USER_NAME inválido: $USER_NAME."
+  ensure_user_password
+  [[ "$USER_PASSWORD" != *$'\n'* && "$USER_PASSWORD" != *$'\r'* ]] \
+    || die "USER_PASSWORD não pode conter quebras de linha."
+  mqtt_hostname=$(hostname)
+  [[ "$mqtt_hostname" =~ ^[A-Za-z0-9._-]+$ ]] \
+    || die "Hostname inválido para o tópico MQTT: $mqtt_hostname."
+  escaped_password=${USER_PASSWORD//\\/\\\\}
+  escaped_password=${escaped_password//\"/\\\"}
+
   ensure_packages mosquitto
   log "Configurando broker MQTT Mosquitto..."
   install -d -o root -g root -m 0755 /etc/mosquitto/conf.d /etc/default
+  password_tmp=$(mktemp /etc/mosquitto/passwd.XXXXXX)
+  if [[ -f /etc/mosquitto/passwd ]]; then
+    cp /etc/mosquitto/passwd "$password_tmp"
+  fi
+  chown mosquitto:mosquitto "$password_tmp"
+  chmod 0600 "$password_tmp"
+  if ! MQTT_PASS="$USER_PASSWORD" MQTT_PASSFILE="$password_tmp" \
+    MQTT_PUB_USER="$USER_NAME" MQTT_READ_USER="${USER_NAME}-listener" \
+    runuser --preserve-environment -u mosquitto -- sh -c '
+      mosquitto_passwd -b "$MQTT_PASSFILE" "$MQTT_PUB_USER" "$MQTT_PASS" &&
+        mosquitto_passwd -b "$MQTT_PASSFILE" "$MQTT_READ_USER" "$MQTT_PASS"
+    '; then
+    rm -f "$password_tmp"
+    die "Falha ao criar usuários do broker MQTT."
+  fi
+  chown root:mosquitto "$password_tmp"
+  chmod 0640 "$password_tmp"
+  mv "$password_tmp" /etc/mosquitto/passwd
+  cat > /etc/mosquitto/acl <<EOF
+user $USER_NAME
+topic write marcelino/$mqtt_hostname/status
+
+user ${USER_NAME}-listener
+topic read marcelino/+/status
+EOF
+  chown root:mosquitto /etc/mosquitto/acl
+  chmod 0640 /etc/mosquitto/acl
   cat > /etc/mosquitto/conf.d/marcelino.conf <<'EOF'
 listener 1883
-allow_anonymous true
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+acl_file /etc/mosquitto/acl
 EOF
-  if [[ ! -f /etc/default/marcelinoServer ]]; then
-    printf 'MARCELINOSRV_MQTT_HOST=127.0.0.1\n' > /etc/default/marcelinoServer
-    chown root:root /etc/default/marcelinoServer
-    chmod 0644 /etc/default/marcelinoServer
-  else
-    config_tmp=$(mktemp /etc/default/marcelinoServer.XXXXXX)
+  config_tmp=$(mktemp /etc/default/marcelinoServer.XXXXXX)
+  if [[ -f /etc/default/marcelinoServer ]]; then
     awk '
-      /^MARCELINOSRV_MQTT_HOST=/ { next }
+      /^MARCELINOSRV_MQTT_(HOST|USERNAME|PASSWORD|TOPIC)=/ { next }
       { print }
-      END { print "MARCELINOSRV_MQTT_HOST=127.0.0.1" }
     ' /etc/default/marcelinoServer > "$config_tmp"
-    chown --reference=/etc/default/marcelinoServer "$config_tmp"
-    chmod --reference=/etc/default/marcelinoServer "$config_tmp"
-    mv "$config_tmp" /etc/default/marcelinoServer
   fi
+  printf 'MARCELINOSRV_MQTT_HOST=127.0.0.1\nMARCELINOSRV_MQTT_USERNAME=%s\nMARCELINOSRV_MQTT_PASSWORD="%s"\nMARCELINOSRV_MQTT_TOPIC=marcelino/{hostname}/status\n' \
+    "$USER_NAME" "$escaped_password" >> "$config_tmp"
+  chown root:root "$config_tmp"
+  chmod 0600 "$config_tmp"
+  mv "$config_tmp" /etc/default/marcelinoServer
   systemctl enable --now mosquitto.service
   systemctl restart mosquitto.service
   firewall_allow tcp 1883 'NAS MQTT'

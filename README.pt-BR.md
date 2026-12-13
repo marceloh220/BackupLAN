@@ -301,10 +301,9 @@ Para instalar o broker local e publicar nele o mesmo JSON da coleta:
 
 ```bash
 sudo bash nas-setup.sh --mqtt --marcelino-server
-mosquitto_sub -h <IP_DO_NAS> -t 'marcelino/+/status' -v
 ```
 
-O Mosquitto escuta na porta TCP 1883, liberada pelo firewall somente para `LAN_CIDR`. A configuração inicial permite clientes anônimos na LAN; não exponha essa porta à Internet. Se habilitar autenticação no Mosquitto, configure também `MARCELINOSRV_MQTT_USERNAME` e `MARCELINOSRV_MQTT_PASSWORD` em `/etc/default/marcelinoServer` e restrinja as permissões desse arquivo (`chmod 600`). O coletor publica com QoS 1 no tópico `marcelino/<hostname>/status` a cada coleta; `MARCELINOSRV_MQTT_HOST` (padrão `127.0.0.1` ao instalar o broker), `MARCELINOSRV_MQTT_PORT` (1883) e `MARCELINOSRV_MQTT_TOPIC` podem ser alterados nesse arquivo. `{hostname}` no tópico é substituído pelo nome do servidor. Sem `MARCELINOSRV_MQTT_HOST`, a publicação MQTT fica desativada e o JSON em arquivo continua funcionando.
+O Mosquitto escuta na porta TCP 1883, liberada pelo firewall somente para `LAN_CIDR`, e exige autenticação; não exponha essa porta à Internet. O instalador usa `USER_NAME` como usuário publicador e `${USER_NAME}-listener` como usuário somente de leitura, ambos com `USER_PASSWORD`. Se `USER_PASSWORD` estiver vazio, o instalador solicitará a senha no terminal. No MQTT Explorer, use `${USER_NAME}-listener`, essa senha e assine `marcelino/+/status`. A ACL limita o publicador a gravar em `marcelino/<hostname>/status` e o leitor a ler os tópicos de status. As credenciais do publicador são gravadas em `/etc/default/marcelinoServer`, protegido com permissões `0600`. O coletor publica com QoS 1 a cada coleta; `MARCELINOSRV_MQTT_HOST` (padrão `127.0.0.1`), `MARCELINOSRV_MQTT_PORT` (1883) e `MARCELINOSRV_MQTT_TOPIC` podem ser alterados nesse arquivo, mas alterações no tópico devem ser refletidas também em `/etc/mosquitto/acl`. Sem `MARCELINOSRV_MQTT_HOST`, a publicação MQTT fica desativada e o JSON em arquivo continua funcionando.
 
 Para remover o broker, use `sudo bash nas-setup.sh --uninstall-mqtt`. O pacote é removido sem apagar dados/configurações restantes do Mosquitto; o JSON e o agente de coleta são preservados.
 

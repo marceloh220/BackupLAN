@@ -300,10 +300,9 @@ To install the local broker and publish the same collected JSON to it:
 
 ```bash
 sudo bash nas-setup.sh --mqtt --marcelino-server
-mosquitto_sub -h <NAS_IP> -t 'marcelino/+/status' -v
 ```
 
-Mosquitto listens on TCP port 1883, which the firewall allows only from `LAN_CIDR`. The initial configuration permits anonymous LAN clients; do not expose this port to the Internet. If you enable Mosquitto authentication, also set `MARCELINOSRV_MQTT_USERNAME` and `MARCELINOSRV_MQTT_PASSWORD` in `/etc/default/marcelinoServer` and restrict that file (`chmod 600`). The collector publishes with QoS 1 to `marcelino/<hostname>/status` on every collection. `MARCELINOSRV_MQTT_HOST` (default `127.0.0.1` when installing the broker), `MARCELINOSRV_MQTT_PORT` (1883), and `MARCELINOSRV_MQTT_TOPIC` can be changed in that file. `{hostname}` in the topic is replaced with the server name. Without `MARCELINOSRV_MQTT_HOST`, MQTT publishing is disabled and the JSON file continues to be written.
+Mosquitto listens on TCP port 1883, which the firewall allows only from `LAN_CIDR`, and requires authentication; do not expose this port to the Internet. The installer uses `USER_NAME` as the publisher and `${USER_NAME}-listener` as a read-only subscriber, both with `USER_PASSWORD`. If `USER_PASSWORD` is empty, the installer prompts for it in the terminal. In MQTT Explorer, use `${USER_NAME}-listener`, that password, and subscribe to `marcelino/+/status`. The ACL limits the publisher to writing to `marcelino/<hostname>/status` and the listener to reading status topics. Publisher credentials are stored in `/etc/default/marcelinoServer`, protected with mode `0600`. The collector publishes with QoS 1 on every collection. `MARCELINOSRV_MQTT_HOST` (default `127.0.0.1`), `MARCELINOSRV_MQTT_PORT` (1883), and `MARCELINOSRV_MQTT_TOPIC` can be changed in that file, but topic changes must also be reflected in `/etc/mosquitto/acl`. Without `MARCELINOSRV_MQTT_HOST`, MQTT publishing is disabled and the JSON file continues to be written.
 
 Remove the broker with `sudo bash nas-setup.sh --uninstall-mqtt`. The package is removed without deleting remaining Mosquitto data/configuration; the JSON and collection agent are preserved.
 
