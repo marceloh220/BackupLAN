@@ -942,7 +942,7 @@ EOF
 }
 
 setup_mqtt() {
-  local config_tmp escaped_password mqtt_hostname password_tmp
+  local config_tmp escaped_password mqtt_hostname password_tmp password_tmp_dir
   [[ -n "$USER_NAME" ]] || die "USER_NAME vazio."
   [[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "USER_NAME inválido: $USER_NAME."
   ensure_user_password
@@ -957,11 +957,14 @@ setup_mqtt() {
   ensure_packages mosquitto
   log "Configurando broker MQTT Mosquitto..."
   install -d -o root -g root -m 0755 /etc/mosquitto/conf.d /etc/default
-  password_tmp=$(mktemp /etc/mosquitto/passwd.XXXXXX)
+  password_tmp_dir=$(mktemp -d /etc/mosquitto/marcelino-passwd.XXXXXX)
+  password_tmp="$password_tmp_dir/passwd"
+  touch "$password_tmp"
   if [[ -f /etc/mosquitto/passwd ]]; then
     cp /etc/mosquitto/passwd "$password_tmp"
   fi
-  chown mosquitto:mosquitto "$password_tmp"
+  chown mosquitto:mosquitto "$password_tmp_dir" "$password_tmp"
+  chmod 0700 "$password_tmp_dir"
   chmod 0600 "$password_tmp"
   if ! MQTT_PASS="$USER_PASSWORD" MQTT_PASSFILE="$password_tmp" \
     MQTT_PUB_USER="$USER_NAME" MQTT_READ_USER="${USER_NAME}-listener" \
@@ -970,11 +973,13 @@ setup_mqtt() {
         mosquitto_passwd -b "$MQTT_PASSFILE" "$MQTT_READ_USER" "$MQTT_PASS"
     '; then
     rm -f "$password_tmp"
+    rmdir "$password_tmp_dir"
     die "Falha ao criar usuários do broker MQTT."
   fi
   chown root:mosquitto "$password_tmp"
   chmod 0640 "$password_tmp"
   mv "$password_tmp" /etc/mosquitto/passwd
+  rmdir "$password_tmp_dir"
   cat > /etc/mosquitto/acl <<EOF
 user $USER_NAME
 topic write marcelino/$mqtt_hostname/status
