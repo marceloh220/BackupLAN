@@ -11,8 +11,9 @@ An alternative cross-platform .NET version of Marcelino Client is available for 
 |---|---|---|
 | NAS setup | `nas-setup.sh` | Configures a static IP, storage, Samba, network discovery, NTP, DNS/DHCP with ad/tracker blocking, GitHub repository backups, and a firewall. |
 | Speed test | `marcelinoSpeedtest.py` | Measures download, upload, and ping; logs results as JSONL, lists tests, and generates charts. |
-| Statistics agent | `marcelinoServer.py` | Publishes server metrics, RAID array status, and Samba share rules as JSON. |
+| Statistics agent | `marcelinoServer.py` | Publishes server metrics, RAID array status, and Samba share rules as JSON and optionally over MQTT. |
 | systemd service | `marcelinoServer.service` | Runs the agent after system startup. |
+| MQTT broker | `nas-setup.sh --mqtt` | Installs Mosquitto to distribute agent metrics over MQTT on the LAN. |
 | Web dashboard | `marcelinoWeb.py`, `marcelinoWeb.service` | Login-protected web server displaying metrics published by the agent, including RAID status and synchronization, available on the local network. |
 | Windows client | `marcelinoClient.py` | Interface for server metrics, disks and RAID, shares, backup/restore, and an SSH terminal. |
 | Client preview | `preview_marcelinoClient.py` | Opens a tab with generic local data and no server connection. |
@@ -43,13 +44,14 @@ Each service option installs its dependencies, configures the service, and opens
 | `--start-iperf3` / `--stop-iperf3` / `--restart-iperf3` | Starts, stops, or restarts the installed iperf3 server. |
 | `--enable-iperf3` / `--disable-iperf3` | Enables/disables iperf3 startup at boot without starting/stopping the running service. |
 | `--marcelino-server` / `--uninstall-marcelino-server` | Installs/removes the metrics agent without opening ports; configuration and existing JSON are preserved on removal. |
+| `--mqtt` / `--uninstall-mqtt` | Installs/removes the Mosquitto broker and opens TCP port 1883 to the LAN only; collector configuration is preserved. |
 | `--web` / `--uninstall-web` | Installs/removes the dashboard and its firewall rule; users, certificates, and persistent configuration are preserved. |
 | `--anytype` / `--uninstall-anytype` | Configures/removes the Anytype service in Docker and its daily backup timer; data and backups are preserved, and Docker is disabled/removed only if there are no other active containers. |
 | `--syncthing` / `--uninstall-syncthing` | Installs/removes Syncthing as the primary user's service, with LAN synchronization ports; configuration, identity, and synced folders are preserved. |
 | `--ssh` / `--uninstall-ssh` | Installs/configures or removes the SSH server, managed settings, and the `SSH_PORT` rule. Uninstalling ends remote SSH access. |
 | `--dlna` / `--uninstall-dlna` | Installs/removes MiniDLNA and opens/closes SSDP and the `DLNA_PORT`; media, database/cache, and logs are preserved. |
 | `--git` | Configures a daily GitHub repository backup from `GIT_REPO` to `GIT_BACKUP`. Requires the primary user, mounted storage, and a readable token file. |
-| `--all` | Configures networking, RAID, storage, the user, and all services, including SSH, iperf3, Syncthing, and DLNA. Git backup is excluded unless `--git` is explicitly added. It does not uninstall anything. |
+| `--all` | Configures networking, RAID, storage, the user, and all services, including SSH, iperf3, MQTT, Syncthing, and DLNA. Git backup is excluded unless `--git` is explicitly added. It does not uninstall anything. |
 
 Uninstall options also accept the misspelled `--unistall-*` form for compatibility. There is no RAID or storage uninstall option: no removal option deletes partitions, changes LUKS, unmounts volumes, or disables RAID arrays. The firewall is not reset; only rules for the selected step are changed.
 
@@ -292,7 +294,18 @@ The installer must be run on the Debian server with systemd. Keep `marcelinoServ
 sudo bash nas-setup.sh --marcelino-server
 ```
 
-It installs `python3`, `python3-psutil`, and `smartmontools`, copies the files to `/opt/marcelinoServer`, installs the unit at `/etc/systemd/system/marcelinoServer.service`, updates `/etc/default/marcelinoServer`, enables startup at boot, and restarts the service. `MARCELINOSRV_STATUS` uses `WEB_STATUS` (default `/srv/app/monitor/.marcelinoSrv.json`), sharing the destination with the dashboard and Monitor share. Reinstallations update the script and JSON paths while preserving the other variables. You do not need to configure networking, Samba, or the firewall to install only the agent. `--all` also installs the agent before the dashboard; the old installer remains as a wrapper.
+It installs `python3`, `python3-psutil`, `python3-paho-mqtt`, and `smartmontools`, copies the files to `/opt/marcelinoServer`, installs the unit at `/etc/systemd/system/marcelinoServer.service`, updates `/etc/default/marcelinoServer`, enables startup at boot, and restarts the service. `MARCELINOSRV_STATUS` uses `WEB_STATUS` (default `/srv/app/monitor/.marcelinoSrv.json`), sharing the destination with the dashboard and Monitor share. Reinstallations update the script and JSON paths while preserving the other variables. You do not need to configure networking, Samba, or the firewall to install only the agent. `--all` also installs the agent before the dashboard; the old installer remains as a wrapper.
+
+To install the local broker and publish the same collected JSON to it:
+
+```bash
+sudo bash nas-setup.sh --mqtt --marcelino-server
+mosquitto_sub -h <NAS_IP> -t 'marcelino/+/status' -v
+```
+
+Mosquitto listens on TCP port 1883, which the firewall allows only from `LAN_CIDR`. The initial configuration permits anonymous LAN clients; do not expose this port to the Internet. If you enable Mosquitto authentication, also set `MARCELINOSRV_MQTT_USERNAME` and `MARCELINOSRV_MQTT_PASSWORD` in `/etc/default/marcelinoServer` and restrict that file (`chmod 600`). The collector publishes with QoS 1 to `marcelino/<hostname>/status` on every collection. `MARCELINOSRV_MQTT_HOST` (default `127.0.0.1` when installing the broker), `MARCELINOSRV_MQTT_PORT` (1883), and `MARCELINOSRV_MQTT_TOPIC` can be changed in that file. `{hostname}` in the topic is replaced with the server name. Without `MARCELINOSRV_MQTT_HOST`, MQTT publishing is disabled and the JSON file continues to be written.
+
+Remove the broker with `sudo bash nas-setup.sh --uninstall-mqtt`. The package is removed without deleting remaining Mosquitto data/configuration; the JSON and collection agent are preserved.
 
 To remove it, use `sudo bash nas-setup.sh --uninstall-marcelino-server` (or `--unistall-marcelino-server`). Removal disables the service and removes the unit and installed script while preserving `/etc/default/marcelinoServer`, metrics, and shared dependencies.
 

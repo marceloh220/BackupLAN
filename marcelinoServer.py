@@ -1029,13 +1029,14 @@ def publish_status(output_path, smb_config=None, file_mode=DEFAULT_FILE_MODE):
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = None
+    status = collect_status(smb_config=smb_config)
     try:
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", dir=output_path.parent,
             prefix=f"{output_path.name}.", suffix=".tmp", delete=False,
         ) as temp_file:
             temp_path = Path(temp_file.name)
-            json.dump(collect_status(smb_config=smb_config), temp_file, ensure_ascii=False)
+            json.dump(status, temp_file, ensure_ascii=False)
             temp_file.flush()
             os.fsync(temp_file.fileno())
         os.chmod(temp_path, file_mode)
@@ -1043,6 +1044,43 @@ def publish_status(output_path, smb_config=None, file_mode=DEFAULT_FILE_MODE):
     finally:
         if temp_path is not None and temp_path.exists():
             temp_path.unlink()
+    return status
+
+
+def publish_mqtt_status(status, host, port, topic, username="", password=""):
+    try:
+        import paho.mqtt.client as mqtt
+    except ImportError as error:
+        raise RuntimeError("Instale a dependência paho-mqtt para publicar via MQTT.") from error
+
+    client = mqtt.Client()
+    if username:
+        client.username_pw_set(username, password)
+    try:
+        client.connect(host, port, keepalive=10)
+        connect_deadline = time.monotonic() + 10
+        while not client.is_connected():
+            remaining = connect_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Tempo esgotado aguardando conexão com o broker MQTT.")
+            loop_result = client.loop(timeout=min(1.0, remaining))
+            if loop_result != mqtt.MQTT_ERR_SUCCESS:
+                raise RuntimeError(f"Falha na conexão MQTT (código {loop_result}).")
+        info = client.publish(topic, json.dumps(status, ensure_ascii=False), qos=1)
+        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+            raise RuntimeError(f"Falha ao enfileirar publicação MQTT (código {info.rc}).")
+        deadline = time.monotonic() + 10
+        while not info.is_published():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Tempo esgotado aguardando confirmação de publicação MQTT.")
+            loop_result = client.loop(timeout=min(1.0, remaining))
+            if loop_result != mqtt.MQTT_ERR_SUCCESS:
+                raise RuntimeError(f"Falha na conexão MQTT (código {loop_result}).")
+    except mqtt.MQTTException as error:
+        raise RuntimeError(f"Falha na publicação MQTT: {error}") from error
+    finally:
+        client.disconnect()
 
 
 def main():
@@ -1066,9 +1104,35 @@ def main():
         help="permissão Unix do JSON em octal (padrão: 0644; use 0640 para acesso pelo grupo)",
     )
     parser.add_argument("--interval", type=float, default=5.0, help="intervalo em segundos")
+    parser.add_argument(
+        "--mqtt-host", default=os.environ.get("MARCELINOSRV_MQTT_HOST", ""),
+        help="host do broker MQTT (vazio desativa a publicação)",
+    )
+    parser.add_argument(
+        "--mqtt-port", type=int,
+        default=os.environ.get("MARCELINOSRV_MQTT_PORT", "1883"),
+        help="porta do broker MQTT",
+    )
+    parser.add_argument(
+        "--mqtt-topic",
+        default=os.environ.get("MARCELINOSRV_MQTT_TOPIC", "marcelino/{hostname}/status"),
+        help="tópico MQTT; {hostname} é substituído pelo nome do servidor",
+    )
+    parser.add_argument(
+        "--mqtt-username", default=os.environ.get("MARCELINOSRV_MQTT_USERNAME", ""),
+        help="usuário MQTT (opcional)",
+    )
+    parser.add_argument(
+        "--mqtt-password", default=os.environ.get("MARCELINOSRV_MQTT_PASSWORD", ""),
+        help="senha MQTT (opcional)",
+    )
     args = parser.parse_args()
     if args.interval <= 0:
         parser.error("--interval deve ser maior que zero")
+    if args.mqtt_port < 1 or args.mqtt_port > 65535:
+        parser.error("--mqtt-port deve estar entre 1 e 65535")
+    if bool(args.mqtt_username) != bool(args.mqtt_password):
+        parser.error("--mqtt-username e --mqtt-password devem ser configurados juntos")
     if args.file_mode < 0 or args.file_mode > 0o777:
         parser.error("--file-mode deve conter permissões Unix entre 0000 e 0777")
     if platform.system() != "Linux":
@@ -1090,10 +1154,25 @@ def main():
         while True:
             started = time.monotonic()
             try:
-                publish_status(output_path, args.smb_config, args.file_mode)
+                status = publish_status(output_path, args.smb_config, args.file_mode)
                 print(f"Atualizado: {datetime.now().strftime('%H:%M:%S')}", flush=True)
             except Exception as error:
                 print(f"Falha ao publicar métricas: {error}", flush=True)
+                status = None
+            if status is not None and args.mqtt_host:
+                mqtt_topic = args.mqtt_topic.replace("{hostname}", platform.node())
+                try:
+                    publish_mqtt_status(
+                        status, args.mqtt_host, args.mqtt_port, mqtt_topic,
+                        args.mqtt_username, args.mqtt_password,
+                    )
+                    print(
+                        f"Métricas publicadas via MQTT em "
+                        f"{args.mqtt_host}:{args.mqtt_port}/{mqtt_topic}",
+                        flush=True,
+                    )
+                except (ImportError, OSError, RuntimeError, TimeoutError, ValueError) as error:
+                    print(f"Falha ao publicar métricas MQTT: {error}", flush=True)
             time.sleep(max(0, args.interval - (time.monotonic() - started)))
     except KeyboardInterrupt:
         print("Agente encerrado.", flush=True)

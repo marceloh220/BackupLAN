@@ -310,6 +310,7 @@ Serviços:
   --iperf3 / --uninstall-iperf3  Servidor de teste de velocidade da LAN
   --start-iperf3 / --stop-iperf3 / --restart-iperf3
   --enable-iperf3 / --disable-iperf3  Habilita/desabilita no boot, sem iniciar/parar
+  --mqtt / --uninstall-mqtt    Broker MQTT Mosquitto para a LAN
   --marcelino-server / --uninstall-marcelino-server
   --web / --uninstall-web
   --anytype / --uninstall-anytype
@@ -940,6 +941,61 @@ EOF
   log "Teste em outro computador: iperf3 -c $NAS_IP -p $IPERF3_PORT"
 }
 
+setup_mqtt() {
+  local config_tmp
+  ensure_packages mosquitto
+  log "Configurando broker MQTT Mosquitto..."
+  install -d -o root -g root -m 0755 /etc/mosquitto/conf.d /etc/default
+  cat > /etc/mosquitto/conf.d/marcelino.conf <<'EOF'
+listener 1883
+allow_anonymous true
+EOF
+  if [[ ! -f /etc/default/marcelinoServer ]]; then
+    printf 'MARCELINOSRV_MQTT_HOST=127.0.0.1\n' > /etc/default/marcelinoServer
+    chown root:root /etc/default/marcelinoServer
+    chmod 0644 /etc/default/marcelinoServer
+  else
+    config_tmp=$(mktemp /etc/default/marcelinoServer.XXXXXX)
+    awk '
+      /^MARCELINOSRV_MQTT_HOST=/ { next }
+      { print }
+      END { print "MARCELINOSRV_MQTT_HOST=127.0.0.1" }
+    ' /etc/default/marcelinoServer > "$config_tmp"
+    chown --reference=/etc/default/marcelinoServer "$config_tmp"
+    chmod --reference=/etc/default/marcelinoServer "$config_tmp"
+    mv "$config_tmp" /etc/default/marcelinoServer
+  fi
+  systemctl enable --now mosquitto.service
+  systemctl restart mosquitto.service
+  firewall_allow tcp 1883 'NAS MQTT'
+  if systemctl is-active --quiet marcelinoServer.service; then
+    systemctl restart marcelinoServer.service
+  fi
+  log "Broker MQTT disponível na porta TCP 1883 para a LAN."
+}
+
+uninstall_mqtt() {
+  local config_tmp
+  systemctl disable --now mosquitto.service 2>/dev/null || true
+  rm -f /etc/mosquitto/conf.d/marcelino.conf
+  firewall_delete tcp 1883
+  if [[ -f /etc/default/marcelinoServer ]]; then
+    config_tmp=$(mktemp /etc/default/marcelinoServer.XXXXXX)
+    awk '
+      $0 == "MARCELINOSRV_MQTT_HOST=127.0.0.1" { next }
+      { print }
+    ' /etc/default/marcelinoServer > "$config_tmp"
+    chown --reference=/etc/default/marcelinoServer "$config_tmp"
+    chmod --reference=/etc/default/marcelinoServer "$config_tmp"
+    mv "$config_tmp" /etc/default/marcelinoServer
+  fi
+  if systemctl is-active --quiet marcelinoServer.service; then
+    systemctl restart marcelinoServer.service
+  fi
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y mosquitto
+  log "Broker MQTT removido; dados e configurações restantes foram preservados."
+}
+
 setup_speedtest() {
   [[ "$SPEEDTEST_ENABLE" == "yes" ]] || return 0
   ensure_packages python3 speedtest-cli python3-matplotlib
@@ -1009,7 +1065,7 @@ setup_marcelino_server() {
   [[ "$WEB_STATUS" == /* && "$WEB_STATUS" != *[[:space:]\"\\%]* ]] \
     || die "WEB_STATUS deve ser um caminho absoluto sem espaços, aspas, barras invertidas ou %."
   command -v systemctl >/dev/null 2>&1 || die "O servidor requer systemd."
-  ensure_packages python3 python3-psutil smartmontools
+  ensure_packages python3 python3-psutil python3-paho-mqtt smartmontools
   log "Instalando marcelinoServer..."
   install -d -o root -g root -m 0755 /opt/marcelinoServer /etc/default
   install -d -o root -g root -m 0755 "$(dirname "$WEB_STATUS")"
@@ -1897,6 +1953,7 @@ while [[ $# -gt 0 ]]; do
     --restart-iperf3) SELECTED_STEPS+=(restart_iperf3) ;;
     --enable-iperf3) SELECTED_STEPS+=(enable_iperf3) ;;
     --disable-iperf3) SELECTED_STEPS+=(disable_iperf3) ;;
+    --mqtt) SELECTED_STEPS+=(mqtt) ;;
     --marcelino-server) SELECTED_STEPS+=(marcelino_server) ;;
     --web)       SELECTED_STEPS+=(web) ;;
     --anytype)   SELECTED_STEPS+=(anytype) ;;
@@ -1911,6 +1968,7 @@ while [[ $# -gt 0 ]]; do
     --uninstall-dns|--unistall-dns) SELECTED_STEPS+=(uninstall_dns); HAS_UNINSTALL="yes" ;;
     --uninstall-speedtest|--unistall-speedtest) SELECTED_STEPS+=(uninstall_speedtest); HAS_UNINSTALL="yes" ;;
     --uninstall-iperf3|--unistall-iperf3) SELECTED_STEPS+=(uninstall_iperf3); HAS_UNINSTALL="yes" ;;
+    --uninstall-mqtt|--unistall-mqtt) SELECTED_STEPS+=(uninstall_mqtt); HAS_UNINSTALL="yes" ;;
     --uninstall-marcelino-server|--unistall-marcelino-server) SELECTED_STEPS+=(uninstall_marcelino_server); HAS_UNINSTALL="yes" ;;
     --uninstall-web|--unistall-web) SELECTED_STEPS+=(uninstall_web); HAS_UNINSTALL="yes" ;;
     --uninstall-anytype|--unistall-anytype) SELECTED_STEPS+=(uninstall_anytype); HAS_UNINSTALL="yes" ;;
@@ -1940,7 +1998,7 @@ NEEDS_LAN="no"
 for step in "${SELECTED_STEPS[@]}"; do
   case "$step" in
     backup|uninstall_backup|marcelino_server|uninstall_marcelino_server) ;;
-    samba|discovery|ntp|dns|speedtest|iperf3|web|anytype|syncthing|ssh|dlna|uninstall_*) NEEDS_LAN="yes" ;;
+    samba|discovery|ntp|dns|speedtest|iperf3|mqtt|web|anytype|syncthing|ssh|dlna|uninstall_*) NEEDS_LAN="yes" ;;
   esac
 done
 [[ "$RUN_ALL" != "yes" ]] || NEEDS_LAN="yes"
@@ -1950,15 +2008,15 @@ if [[ "$NEEDS_LAN" == "yes" ]]; then
 fi
 
 if [[ "$RUN_ALL" == "yes" ]]; then
-  SELECTED_STEPS=(network raid storage user ssh samba discovery ntp dns speedtest iperf3 marcelino_server web anytype syncthing dlna backup)
+  SELECTED_STEPS=(network raid storage user ssh samba discovery ntp dns speedtest iperf3 mqtt marcelino_server web anytype syncthing dlna backup)
   [[ "$GIT_REQUESTED" != "yes" ]] || SELECTED_STEPS+=(git)
 fi
 
 # Run in canonical order, regardless of the argument order
 ORDERED_STEPS=()
-for s in network raid storage user ssh samba discovery ntp dns speedtest iperf3 marcelino_server web anytype syncthing dlna backup git \
+for s in network raid storage user ssh samba discovery ntp dns speedtest iperf3 mqtt marcelino_server web anytype syncthing dlna backup git \
   start_iperf3 stop_iperf3 restart_iperf3 enable_iperf3 disable_iperf3 \
-  uninstall_samba uninstall_discovery uninstall_ntp uninstall_dns uninstall_speedtest uninstall_iperf3 \
+  uninstall_samba uninstall_discovery uninstall_ntp uninstall_dns uninstall_speedtest uninstall_iperf3 uninstall_mqtt \
   uninstall_marcelino_server uninstall_web uninstall_anytype uninstall_syncthing uninstall_ssh uninstall_dlna uninstall_backup; do
   for step in "${SELECTED_STEPS[@]}"; do
     [[ "$step" == "$s" ]] && ORDERED_STEPS+=("$s")
@@ -1968,7 +2026,7 @@ SELECTED_STEPS=("${ORDERED_STEPS[@]}")
 
 for step in "${SELECTED_STEPS[@]}"; do
   case "$step" in
-    samba|discovery|ssh) ;;
+    samba|discovery|ssh|mqtt) ;;
     ntp)     [[ "$NTP_ENABLE" == "yes" ]] || continue ;;
     iperf3)  [[ "$IPERF3_ENABLE" == "yes" ]] || continue ;;
     dns)     [[ "$DNS_ENABLE" == "yes" || "$DHCP_ENABLE" == "yes" ]] || continue ;;
@@ -1994,6 +2052,7 @@ for step in "${SELECTED_STEPS[@]}"; do
     dns)       setup_dns ;;
     speedtest) setup_speedtest ;;
     iperf3)    setup_iperf3 ;;
+    mqtt)      setup_mqtt ;;
     start_iperf3)   systemctl start iperf3.service ;;
     stop_iperf3)    systemctl stop iperf3.service ;;
     restart_iperf3) systemctl restart iperf3.service ;;
@@ -2013,6 +2072,7 @@ for step in "${SELECTED_STEPS[@]}"; do
     uninstall_dns)      uninstall_dns ;;
     uninstall_speedtest) uninstall_speedtest ;;
     uninstall_iperf3) uninstall_iperf3 ;;
+    uninstall_mqtt) uninstall_mqtt ;;
     uninstall_marcelino_server) uninstall_marcelino_server ;;
     uninstall_web)       uninstall_web ;;
     uninstall_anytype)   uninstall_anytype ;;
